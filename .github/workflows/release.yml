@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: ./build.sh
+
+      - name: Package
+        run: ditto -c -k --keepParent Sleeve.app Sleeve.zip
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: Sleeve.zip
+          generate_release_notes: true
+          body: |
+            The build is signed ad-hoc, so macOS quarantines a downloaded copy.
+            After moving the app to `/Applications`, strip the flag once:
+
+            ```bash
+            xattr -dr com.apple.quarantine /Applications/Sleeve.app
+            ```

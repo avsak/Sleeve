@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+Sleeve.app/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.swiftpm/
+Package.resolved
+.backup/
+CLAUDE.md
