@@ -49,15 +49,26 @@ struct ContentView: View {
             Divider().opacity(0.4)
 
             Group {
-                switch state.tab {
-                case .clipboard:   clipboardList
-                case .screenshots: screenshotGrid
-                case .snippets:    snippetList
+                if state.previewing, let id = selection {
+                    preview(id)
+                } else {
+                    switch state.tab {
+                    case .clipboard:   clipboardList
+                    case .screenshots: screenshotGrid
+                    case .snippets:    snippetList
+                    }
                 }
             }
             .frame(maxHeight: .infinity)
 
             footer
+        }
+        .onReceive(state.commands, perform: handle)
+        .onChange(of: state.focusRequest) { toast = nil }
+        .onChange(of: screenshots.items.map(\.id)) { _, ids in
+            guard state.tab == .screenshots, let id = state.selected, !ids.contains(id) else { return }
+            state.selected = nil
+            state.previewing = false
         }
         .background(.ultraThinMaterial)
         // The material ends exactly under the outer edge of the line (the outline inset
@@ -77,12 +88,12 @@ struct ContentView: View {
         )
         .overlay(alignment: .top) {
             if let toast {
-                Text(toast)
+                Label(toast, systemImage: "checkmark.circle.fill")
                     .font(.caption.weight(.medium))
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Capsule().fill(Color.accentColor))
                     .foregroundStyle(.white)
-                    .padding(.top, 8)
+                    .padding(.top, state.topInset + 42)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
@@ -120,6 +131,11 @@ struct ContentView: View {
         Menu {
             Toggle("Close after copying", isOn: $state.hideAfterCopy)
             Toggle("Launch at login", isOn: launchAtLoginBinding)
+            Picker("Clipboard history", selection: $clipboard.limit) {
+                ForEach(ClipboardManager.limits, id: \.self) { n in
+                    Text("\(n) recent items").tag(n)
+                }
+            }
 
             Divider()
 
@@ -154,60 +170,122 @@ struct ContentView: View {
     private var footerAction: (title: String, disabled: Bool, run: () -> Void) {
         switch state.tab {
         case .clipboard:
-            return ("Clear clipboard history", clipboard.items.isEmpty, clipboard.clear)
+            return ("Clear unpinned", !clipboard.items.contains { !$0.isPinned }, clipboard.clear)
         case .screenshots:
             return ("Clear screenshots", screenshots.items.isEmpty, screenshots.clear)
         case .snippets:
-            return ("Add note", false, addSnippet)
+            return ("Add note", false, { addSnippet() })
         }
     }
 
     // MARK: - Clipboard
 
-    private var filteredClips: [ClipItem] {
-        let q = state.search.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return clipboard.items }
-        return clipboard.items.filter { $0.text.localizedCaseInsensitiveContains(q) }
+    private var visibleIDs: [UUID] {
+        switch state.tab {
+        case .clipboard: return clipboard.matches(state.search).map(\.id)
+        case .screenshots: return screenshots.items.map(\.id)
+        case .snippets:
+            let matches = matchingSnippetIDs
+            return snippets.snippets.map(\.id).filter(matches.contains)
+        }
+    }
+
+    private var selection: UUID? {
+        let ids = visibleIDs
+        if let id = state.selected, ids.contains(id) { return id }
+        return ids.first
+    }
+
+    private func handle(_ command: AppState.Command) {
+        let ids = visibleIDs
+        switch command {
+        case .newNote:
+            state.tab = .snippets
+            addSnippet()
+        case .move(let delta):
+            guard !ids.isEmpty else { return }
+            let index = state.selected.flatMap { ids.firstIndex(of: $0) } ?? 0
+            state.selected = ids[min(ids.count - 1, max(0, index + delta))]
+        case .preview:
+            if !ids.isEmpty { state.previewing.toggle() }
+        case .copy(let index):
+            if let index, !ids.indices.contains(index) { return }
+            guard let id = index.map({ ids[$0] }) ?? selection else { return }
+            state.previewing = false
+            if let clip = clipboard.items.first(where: { $0.id == id }) {
+                copy(clip.text)
+            } else if let note = snippets.snippets.first(where: { $0.id == id }) {
+                copy(note.value)
+            } else if let shot = screenshots.items.first(where: { $0.id == id }) {
+                copyImage(shot)
+            }
+        }
+    }
+
+    private func preview(_ id: UUID) -> some View {
+        VStack {
+            HStack {
+                Button("Back") { state.previewing = false }
+                Spacer()
+                Button("Copy") { handle(.copy(nil)) }
+            }
+            if let shot = screenshots.items.first(where: { $0.id == id }),
+               let image = NSImage(contentsOf: Storage.imageURL(shot.file)) {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                let text = clipboard.items.first { $0.id == id }?.text
+                    ?? snippets.snippets.first { $0.id == id }?.value ?? ""
+                ScrollView {
+                    Text(verbatim: text)
+                        .font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.id(id)
+            }
+        }.padding(12)
     }
 
     private var clipboardList: some View {
-        // Computed once: `filteredClips` is a computed property, and reaching for it
-        // from inside `ForEach` would go over the whole history for every row.
-        let clips = filteredClips
-        let latest = clips.first?.id
-
+        let clips = clipboard.matches(state.search)
+        let selected = clips.contains { $0.id == state.selected } ? state.selected : clips.first?.id
         return VStack(spacing: 0) {
             searchField
-
             if clips.isEmpty {
-                emptyState(
-                    icon: "doc.on.clipboard",
-                    text: clipboard.items.isEmpty ? "History is empty.\nCopy something." : "Nothing found"
-                )
+                emptyState(icon: "doc.on.clipboard", text: clipboard.items.isEmpty
+                    ? "Copy some text to get started." : "Nothing found")
             } else {
-                ScrollView {
-                    // Not `LazyVStack`: lazily created rows play their transitions
-                    // only half the time, and the history is capped at 15 anyway.
-                    VStack(spacing: 2) {
-                        ForEach(clips) { item in
-                            ClipRow(item: item, isLatest: item.id == latest) {
-                                copy(item.text)
-                            } onDelete: {
-                                clipboard.remove(item)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(clips.enumerated()), id: \.element.id) { index, match in
+                                let item = match.item
+                                if index == 0 || clips[index - 1].item.isPinned != item.isPinned {
+                                    Text(item.isPinned ? "Pinned" : "Recent")
+                                        .font(.caption.bold()).foregroundStyle(.secondary)
+                                        .padding(.leading, 8).padding(.top, 4)
+                                }
+                                ClipRow(match: match, index: index, onCopy: copy) {
+                                    state.tab = .snippets
+                                    addSnippet(value: item.text)
+                                } onPreview: {
+                                    state.selected = item.id
+                                    state.previewing = true
+                                }
+                                .selectionRing(selected == item.id)
+                                .id(item.id)
                             }
-                            .transition(.row)
-                        }
+                        }.padding(.horizontal, 8).padding(.bottom, 8)
                     }
-                    .animation(.list, value: clips)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 8)
+                    .onChange(of: selected, initial: true) { _, id in
+                        if let id { proxy.scrollTo(id) }
+                    }
                 }
             }
         }
     }
 
     private var searchField: some View {
-        NativeSearchField(text: $state.search)
+        NativeSearchField(text: $state.search, focusRequest: state.focusRequest)
             .frame(height: 22)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -238,6 +316,7 @@ struct ContentView: View {
                             } onReveal: {
                                 screenshots.revealInFinder(item)
                             }
+                            .selectionRing((state.selected ?? screenshots.items.first?.id) == item.id)
                             .transition(.cell)
                         }
                     }
@@ -270,6 +349,7 @@ struct ContentView: View {
         // called from inside `ForEach` — otherwise the set, with its string search over
         // every note, would be rebuilt for each row.
         let matching = matchingSnippetIDs
+        let selected = selection
 
         return VStack(spacing: 0) {
             searchField
@@ -291,6 +371,7 @@ struct ContentView: View {
                                     }
                                     snippets.remove(snippet)
                                 }
+                                .selectionRing(selected == snippet.id && state.editingSnippet == nil)
                                 .id(snippet.id)
                                 .transition(.row)
                             }
@@ -304,7 +385,10 @@ struct ContentView: View {
                     }
                     // A new note goes to the end of the list and, in a long list, ends up
                     // out of sight — there would be nothing to edit.
-                    .onChange(of: state.editingSnippet) { _, id in
+                    .onChange(of: selected, initial: true) { _, id in
+                        if let id, state.editingSnippet == nil { proxy.scrollTo(id) }
+                    }
+                    .onChange(of: state.editingSnippet, initial: true) { _, id in
                         guard let id else { return }
                         withAnimation(.list) { proxy.scrollTo(id, anchor: .bottom) }
                     }
@@ -326,10 +410,11 @@ struct ContentView: View {
         )
     }
 
-    private func addSnippet() {
+    private func addSnippet(value: String = "") {
         // Otherwise the new note fails the query and is created out of sight.
         state.search = ""
-        state.editingSnippet = snippets.add()
+        state.editingSnippet = snippets.add(value: value)
+        state.selected = state.editingSnippet
     }
 
     // MARK: - Footer
@@ -349,8 +434,14 @@ struct ContentView: View {
     /// A status bar like the Finder's: the count in the middle, the action at the edge.
     private var footer: some View {
         HStack {
+            if state.editingSnippet == nil {
+                Text(state.previewing ? "Esc  Back    ↩  Copy" : "↑↓  Select    ↩  Copy    Space  Preview")
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
-            if state.editingSnippet != nil {
+            if state.previewing {
+                FooterButton(title: "Done", tint: .accentColor) { state.previewing = false }
+            } else if state.editingSnippet != nil {
                 FooterButton(title: "Done", tint: .accentColor) { state.editingSnippet = nil }
             } else {
                 let action = footerAction
@@ -491,6 +582,8 @@ private struct TabPickerItem: View {
 /// history, focus) for free.
 private struct NativeSearchField: NSViewRepresentable {
     @Binding var text: String
+    let focusRequest: Int
+    @EnvironmentObject private var state: AppState
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
@@ -504,11 +597,19 @@ private struct NativeSearchField: NSViewRepresentable {
     func updateNSView(_ field: NSSearchField, context: Context) {
         // Only write when the values really diverged, or the insertion point jumps.
         if field.stringValue != text { field.stringValue = text }
+        if context.coordinator.request != focusRequest {
+            context.coordinator.request = focusRequest
+            DispatchQueue.main.async { [weak field] in
+                guard let field, state.editingSnippet == nil, field.window?.isKeyWindow == true else { return }
+                field.selectText(nil)
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var request: Int?
         private let text: Binding<String>
 
         init(text: Binding<String>) { self.text = text }
@@ -560,56 +661,14 @@ private extension View {
 
 // MARK: - Clipboard history row
 
-private struct ClipRow: View {
-    let item: ClipItem
-    let isLatest: Bool
-    let onCopy: () -> Void
-    let onDelete: () -> Void
-
-    @State private var hovering = false
-
-    private var preview: String {
-        item.text
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(preview)
-                    .lineLimit(2)
-                    .font(.callout)
-                // Recomputed on a timer rather than with `Text(style: .relative)`: that
-                // one ticks every second and the digits jitter under the pointer.
-                TimelineView(.periodic(from: .now, by: isLatest ? 60 : 600)) { ctx in
-                    Text(RelativeStamp.text(for: item.date, now: ctx.date))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
+private extension View {
+    func selectionRing(_ selected: Bool) -> some View {
+        background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(selected ? 0.13 : 0)))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(Color.accentColor.opacity(selected ? 0.65 : 0), lineWidth: 1)
+                    .allowsHitTesting(false)
             }
-            Spacer(minLength: 4)
-            // The buttons always hold their place and merely fade in: if they appeared
-            // only on hover, the preview would jump between two widths.
-            HStack(spacing: 8) {
-                RowButton(icon: "doc.on.doc", title: "Copy", tint: .accentColor, action: onCopy)
-                RowButton(icon: "xmark.circle.fill", title: "Delete", tint: .red, action: onDelete)
-            }
-            .opacity(hovering ? 1 : 0)
-            .allowsHitTesting(hovering)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .rowSurface(hovering: hovering)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .pointingHand()
-        .onTapGesture(perform: onCopy)
-        .contextMenu {
-            Button("Copy", action: onCopy)
-            Button("Delete", role: .destructive, action: onDelete)
-        }
     }
 }
 
@@ -797,7 +856,7 @@ private struct ShotCell: View {
     /// would not fit under a cell 168 wide.
     private static let stamp: DateFormatter = {
         let f = DateFormatter()
-        f.locale = .current
+        f.locale = Locale(identifier: "en_US")
         f.dateStyle = .short
         f.timeStyle = .short
         f.doesRelativeDateFormatting = true
@@ -808,7 +867,7 @@ private struct ShotCell: View {
     /// `Date.formatted`, which builds one anew on every redraw of the cell.
     private static let fullStamp: DateFormatter = {
         let f = DateFormatter()
-        f.locale = .current
+        f.locale = Locale(identifier: "en_US")
         f.dateStyle = .medium
         f.timeStyle = .medium
         return f
@@ -1071,20 +1130,4 @@ struct PanelShape: Shape, InsettableShape {
         path.closeSubpath()
         return path
     }
-}
-
-/// The timestamp in the clipboard list: "just now", "5 min. ago", "3 hr. ago".
-enum RelativeStamp {
-
-    static func text(for date: Date, now: Date) -> String {
-        // Within the first minute the formatter would say "0 sec. ago" and change every second.
-        guard now.timeIntervalSince(date) >= 60 else { return "just now" }
-        return formatter.localizedString(for: date, relativeTo: now)
-    }
-
-    private static let formatter: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .abbreviated
-        return f
-    }()
 }

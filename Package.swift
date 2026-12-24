@@ -9,6 +9,7 @@ let package = Package(
             name: "Sleeve",
             path: "Sources/Sleeve",
             swiftSettings: [.swiftLanguageMode(.v5)]
-        )
+        ),
+        .testTarget(name: "SleeveTests", dependencies: ["Sleeve"])
     ]
 )

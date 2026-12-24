@@ -23,7 +23,7 @@ final class PanelController {
     private let screenshots: ScreenshotStore
 
     private var panel: NotchPanel?
-    private var escMonitor: Any?
+    private var keyMonitor: Any?
     private var focusObservers: [Any] = []
 
     /// The number of the most recent hide. The deferred `orderOut` from the fade-out
@@ -50,13 +50,58 @@ final class PanelController {
     func start() {
         buildPanel()
 
-        escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isVisible, event.keyCode == 53 else { return event }  // Esc
-            self.dismiss()
-            return nil
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isVisible, event.window === self.panel,
+                  self.panel?.isKeyWindow == true else { return event }
+            return self.handleKey(event) ? nil : event
         }
 
         observeFocusLoss()
+    }
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        if let editor = panel?.firstResponder as? NSTextView, editor.hasMarkedText() { return false }
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 53 {
+            if state.previewing { state.previewing = false } else { dismiss() }
+            return true
+        }
+        // Leave field editing, including Tab and Return, to the native note editor.
+        guard state.editingSnippet == nil else { return false }
+        if flags == .command {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "n": state.commands.send(.newNote)
+            case "f":
+                state.previewing = false
+                if state.tab == .screenshots { state.tab = .clipboard }
+                state.focusRequest += 1
+            default:
+                guard let key = event.charactersIgnoringModifiers, let number = Int(key),
+                      (1...9).contains(number) else { return false }
+                state.commands.send(.copy(number - 1))
+            }
+            return true
+        }
+        if event.keyCode == 48, flags.isEmpty || flags == .shift {
+            let tabs = AppState.Tab.allCases
+            let i = tabs.firstIndex(of: state.tab) ?? 0
+            state.tab = tabs[(i + (flags.isEmpty ? 1 : tabs.count - 1)) % tabs.count]
+            return true
+        }
+        guard flags.isEmpty else { return false }
+        let grid = state.tab == .screenshots
+        switch event.keyCode {
+        case 125: state.commands.send(.move(grid ? 3 : 1))
+        case 126: state.commands.send(.move(grid ? -3 : -1))
+        case 123 where grid: state.commands.send(.move(-1))
+        case 124 where grid: state.commands.send(.move(1))
+        case 36, 76: state.commands.send(.copy(nil))
+        case 49:
+            guard state.search.isEmpty || state.selected != nil || state.previewing else { return false }
+            if !event.isARepeat { state.commands.send(.preview) }
+        default: return false
+        }
+        return true
     }
 
     /// The panel lost focus: a click landed elsewhere, another app came forward, or
@@ -70,7 +115,7 @@ final class PanelController {
     /// That case is caught by the app resigning active.
     private func observeFocusLoss() {
         let center = NotificationCenter.default
-        let close: (Notification) -> Void = { [weak self] _ in
+        let close: @Sendable (Notification) -> Void = { [weak self] _ in
             MainActor.assumeIsolated { self?.dismiss() }
         }
 
@@ -202,6 +247,7 @@ final class PanelController {
         guard let panel, !isVisible else { return }
         isVisible = true
         state.search = ""
+        state.focusRequest += 1
 
         let notch = NotchGeometry.notchRect(on: screen)
         // The window reaches the very top of the screen and overlaps the menu bar: the

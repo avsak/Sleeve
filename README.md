@@ -6,7 +6,9 @@ pinned notes — one shortcut away, no window to manage.
 Press ⌥Space and the panel drops down. Press it again, hit Esc, or click anywhere else
 and it's gone.
 
-![The Sleeve panel, clipboard tab](docs/screenshot.png)
+[![Sleeve demo showing how to open the panel with ⌥Space, copy a link from clipboard history and drag out a screenshot](docs/sleeve.webp)](docs/sleeve.mp4)
+
+[Watch the demo in MP4](docs/sleeve.mp4) · [Clipboard screenshot](docs/screenshot.png) · [Screenshots tab](docs/screenshots-tab.png)
 
 > **Status:** works, used daily by its author. macOS 14+, Apple silicon and Intel.
 
@@ -18,20 +20,20 @@ goes — the strip of screen nobody uses.
 
 ## Features
 
-- **Clipboard** — the last 15 text copies, searchable. Click an entry to copy it back.
+- **Clipboard** — 15 recent text copies by default, plus any pinned entries.
+  Search highlights exact and fuzzy matches. Click to copy plain text, or right-click
+  to preview, pin, save to Notes, open an HTTP(S) link or copy formatted JSON.
+  Color swatches show three- and six-digit hex values such as `#abc` and `#7C5CFC`.
   Anything marked confidential by password managers (`org.nspasteboard.ConcealedType`)
   is never recorded.
 - **Screenshots** — the last 6 screenshots, picked up from wherever macOS saves them
-  (⇧⌘4). Click to copy, or drag straight into another app. The newest one is outlined.
-
-  ![The screenshots tab](docs/screenshots-tab.png)
+  (⇧⌘4). Click to open, press Return to copy, or drag straight into another app. The newest one is outlined.
 - **Notes** — the values you retype constantly: email, phone, addresses. Searchable by
   title and body, each with an optional colour tag.
 - **Stays out of the way** — no Dock icon, no window, no menu bar clutter beyond one
   optional icon. The panel appears on ⌥Space and goes away the moment you look elsewhere.
 
-Every tab behaves the same way: click copies, hovering a row reveals copy and delete
-buttons, right-click opens the same actions.
+The highlighted item is the keyboard selection. Right-click any entry for its actions.
 
 ## Install
 
@@ -69,8 +71,15 @@ app lives in `/Applications`.
 | <kbd>⌥</kbd><kbd>Space</kbd> | Toggle the panel from anywhere |
 | <kbd>⌥</kbd><kbd>Esc</kbd> | Same, if ⌥Space is taken by another app |
 | Click anywhere outside | Panel hides |
-| <kbd>Esc</kbd> | Close the panel |
-| Click an entry | Copies it |
+| Esc | Leave preview, otherwise close the panel |
+| Tab / ⇧Tab | Cycle through tabs outside the note editor |
+| ↑ / ↓ | Select an item or move between screenshot rows. Use ← / → within a row |
+| Return | Copy the selected item |
+| ⌘1 … ⌘9 | Copy by position in the current results, counting pinned items first |
+| Space | Toggle preview. While typing a query, use an arrow first to select a result |
+| ⌘F | Focus search. From Screenshots, switch to Clipboard |
+| ⌘N | Create a note |
+| Click a clipboard entry or note | Copy plain text |
 | Drag a screenshot | Drops the image into another app; the panel closes on drop |
 | Menu bar icon | Opens the panel — handy on external displays |
 
@@ -89,15 +98,21 @@ All of them live in the **…** menu in the panel:
 | Setting | Effect |
 |---|---|
 | Close after copying | Hide the panel as soon as you click a text entry (screenshots always close it) |
+| Clipboard history | Keep 15, 50, 100 or 500 recent entries. Reducing the limit immediately removes older unpinned entries |
 | Launch at login | Start Sleeve automatically |
 | Choose screenshot folder… | Watch your own folder instead of the system one |
 | Use system folder | Appears once a custom folder is set |
+
+**Clear unpinned** keeps pinned entries. Unpinning puts an item at the top of Recent.
+Deleting a pinned item explicitly removes it.
 
 ### Your data
 
 Everything stays on your Mac, in `~/Library/Application Support/Sleeve/`:
 `clipboard.json`, `snippets.json`, `screenshots.json` and an `images/` folder.
-Nothing is sent anywhere — the app makes no network calls at all.
+Sleeve records the name and bundle ID of the foreground app when it detects a text
+copy, if available. This is a best guess and can be inaccurate if you switch apps
+quickly. History stays local. Opening a link explicitly sends it to your browser.
 
 The global shortcut is registered through Carbon (`RegisterEventHotKey`), so Sleeve needs
 **no accessibility or input-monitoring permission**.
@@ -109,6 +124,8 @@ The global shortcut is registered through Carbon (`RegisterEventHotKey`), so Sle
 ./build.sh spm      # force SwiftPM (Command Line Tools are enough)
 open Sleeve.app
 ```
+
+Run `swift test` for clipboard and selection tests.
 
 In Xcode: `open Sleeve.xcodeproj`, scheme `Sleeve`, ⌘R. `Package.swift` is kept as a
 fallback path — both targets build the same sources from `Sources/Sleeve/`.

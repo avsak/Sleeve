@@ -17,10 +17,29 @@ final class AppState: ObservableObject {
     }
 
     @Published var tab: Tab = .clipboard {
-        didSet { if oldValue != tab { search = "" } }
+        didSet {
+            if oldValue != tab {
+                editingSnippet = nil
+                search = ""
+                focusRequest += 1
+            }
+        }
     }
 
-    @Published var search = ""
+    enum Command {
+        case move(Int), copy(Int?), newNote, preview
+    }
+
+    let commands = PassthroughSubject<Command, Never>()
+    @Published var selected: UUID?
+    @Published var previewing = false
+    @Published var focusRequest = 0
+    @Published var search = "" {
+        didSet {
+            selected = nil
+            previewing = false
+        }
+    }
 
     /// Top inset the height of the menu bar: the panel window reaches the screen
     /// edge, while its content has to stay below the notch.

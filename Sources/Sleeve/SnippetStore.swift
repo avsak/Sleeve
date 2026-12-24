@@ -35,8 +35,8 @@ final class SnippetStore: ObservableObject {
     }
 
     @discardableResult
-    func add() -> Snippet.ID {
-        let snippet = Snippet(title: "New note", value: "")
+    func add(value: String = "") -> Snippet.ID {
+        let snippet = Snippet(title: "New note", value: value)
         snippets.append(snippet)
         return snippet.id
     }
