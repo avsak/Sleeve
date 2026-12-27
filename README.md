@@ -1,10 +1,10 @@
 # Sleeve
 
-A macOS panel that slides out of the notch. Clipboard history, recent screenshots and
-pinned notes — one shortcut away, no window to manage.
+*Something up your Sleeve.*
 
-Press ⌥Space and the panel drops down. Press it again, hit Esc, or click anywhere else
-and it's gone.
+Press ⌥Space and a panel slides down from the notch on your Mac, with your clipboard
+history, recent screenshots and pinned notes. Press ⌥Space again, hit Esc, or click
+elsewhere to hide it.
 
 [![Sleeve demo showing how to open the panel with ⌥Space, copy a link from clipboard history and drag out a screenshot](docs/sleeve.webp)](docs/sleeve.mp4)
 
